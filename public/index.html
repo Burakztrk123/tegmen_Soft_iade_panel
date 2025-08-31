@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <title>İade Talebi Oluştur</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    :root { --bg:#0b1020; --card:#12182b; --muted:#9fb0ff; --text:#e7ecff; --ok:#1ccb87; --warn:#ffb020; }
+    *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,Segoe UI,Roboto}
+    .wrap{max-width:960px;margin:24px auto;padding:16px}
+    .grid{display:grid;grid-template-columns:1.1fr .9fr;gap:16px}
+    .card{background:var(--card);border:1px solid #1f2a4a;border-radius:16px;padding:18px;box-shadow:0 8px 24px rgba(0,0,0,.25)}
+    h1{margin:.2rem 0 1rem;font-size:24px} h2{margin:0 0 .75rem;font-size:18px;color:var(--muted)}
+    label{display:block;margin:.4rem 0 .25rem;color:#cdd8ff}
+    input,select,button{width:100%;padding:10px 12px;border-radius:10px;border:1px solid #2a3760;background:#0f1430;color:#e7ecff}
+    input:focus,select:focus{outline:2px solid #2e49ff}
+    button{cursor:pointer;background:#2e49ff;border-color:#2e49ff;font-weight:600}
+    button[disabled]{opacity:.6;cursor:not-allowed}
+    .muted{color:#9fb0ff}
+    pre{background:#0f1430;border:1px solid #2a3760;border-radius:12px;padding:12px;overflow:auto}
+    .row{display:flex;gap:10px}
+    .row > *{flex:1}
+    .qrbox{display:flex;gap:16px;align-items:center}
+    .pill{display:inline-block;padding:4px 10px;border-radius:999px;background:#0f1430;border:1px solid #2a3760;color:#cdd8ff}
+    .toast{position:fixed;right:16px;bottom:16px;background:#10183a;color:#fff;border:1px solid #2a3760;padding:10px 14px;border-radius:12px;opacity:0;transform:translateY(8px);transition:all .25s}
+    .toast.show{opacity:1;transform:translateY(0)}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>İade Talebi</h1>
+    <div class="grid">
+      <div class="card">
+        <h2>Form</h2>
+        <div class="row">
+          <div>
+            <label>Sipariş No</label>
+            <input id="orderId" placeholder="ORD-1002" value="ORD-1002" />
+          </div>
+          <div>
+            <label>İade Nedeni</label>
+            <select id="reason">
+              <option>Beden uymadı</option>
+              <option>Renk beklediğim gibi değil</option>
+              <option>Hasarlı ürün</option>
+              <option>Geç teslimat</option>
+              <option>Diğer</option>
+            </select>
+          </div>
+        </div>
+        <div class="row" style="margin-top:12px">
+          <button id="sendBtn">İade Talebi Oluştur</button>
+          <button id="pdfBtn" disabled>PDF İndir (QR’lı)</button>
+        </div>
+        <p class="muted" style="margin:.75rem 0 0">
+          <span class="pill">Demo</span> Bu sayfa mock API’ye istek atar: <code>/api/returns</code>
+        </p>
+      </div>
+
+      <div class="card">
+        <h2>Sonuç</h2>
+        <pre id="out">Henüz talep yok.</pre>
+        <div class="qrbox">
+          <div id="qrcode"></div>
+          <div>
+            <div id="meta" class="muted"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast">Talep oluşturuldu.</div>
+
+  <!-- QR ve PDF kütüphaneleri (CDN) -->
+  <script src="https://cdn.jsdelivr.net/npm/qrcode/build/qrcode.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+  <script>
+    const $ = (sel) => document.querySelector(sel);
+    const toast = (msg) => { const t=$("#toast"); t.textContent=msg; t.classList.add("show"); setTimeout(()=>t.classList.remove("show"),2000); };
+
+    let lastData = null;
+    const sendBtn = $("#sendBtn");
+    const pdfBtn = $("#pdfBtn");
+
+    sendBtn.addEventListener("click", async () => {
+      const orderId = $("#orderId").value.trim();
+      const reason = $("#reason").value.trim();
+      if(!orderId){ toast("Sipariş no zorunlu"); return; }
+
+      sendBtn.disabled = true;
+      try{
+        const res = await fetch("/api/returns", {
+          method:"POST",
+          headers:{ "Content-Type":"application/json" },
+          body: JSON.stringify({ orderId, reason })
+        });
+        const data = await res.json();
+        lastData = data;
+        $("#out").textContent = JSON.stringify(data, null, 2);
+        $("#meta").textContent = `ReturnID: ${data.id} • Order: ${data.orderId}`;
+        // QR çiz
+        $("#qrcode").innerHTML = "";
+        QRCode.toCanvas(document.createElement("canvas"),
+          `ReturnID: ${data.id}\nOrder: ${data.orderId}`, { width: 160 },
+          (err, canvas)=> { if(!err) $("#qrcode").appendChild(canvas); });
+        pdfBtn.disabled = false;
+        toast("Talep oluşturuldu");
+      }catch(e){
+        toast("Hata: " + e.message);
+      }finally{
+        sendBtn.disabled = false;
+      }
+    });
+
+    pdfBtn.addEventListener("click", async () => {
+      if(!lastData){ return; }
+      const { jsPDF } = window.jspdf;
+      const doc = new jsPDF();
+
+      doc.setFontSize(16);
+      doc.text("İade Talebi Belgesi (Demo)", 14, 20);
+      doc.setFontSize(12);
+      doc.text(`ReturnID: ${lastData.id}`, 14, 32);
+      doc.text(`Sipariş: ${lastData.orderId}`, 14, 40);
+      doc.text(`Neden  : ${lastData.reason || "-"}`, 14, 48);
+      doc.text(`Durum  : ${lastData.status}`, 14, 56);
+      doc.text(`Tarih  : ${new Date().toLocaleString()}`, 14, 64);
+
+      // QR'ı canvas'tan al ve PDF'e bas
+      const canvas = $("#qrcode canvas");
+      if(canvas){
+        const img = canvas.toDataURL("image/png");
+        doc.addImage(img, "PNG", 140, 20, 50, 50);
+      }
+
+      doc.save(`return_${lastData.id}.pdf`);
+      toast("PDF indirildi");
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <title>Satıcı Paneli • İade Yönetimi</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    :root { --bg:#0b1020; --card:#12182b; --muted:#9fb0ff; --text:#e7ecff; --ok:#1ccb87; --warn:#ffb020; --bad:#ff5d6c; }
+    *{box-sizing:border-box}
+    body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,Segoe UI,Roboto}
+    .wrap{max-width:1150px;margin:24px auto;padding:16px}
+    h1{margin:.2rem 0 1rem;font-size:24px}
+    .grid{display:grid;grid-template-columns:.9fr 1.1fr;gap:16px}
+    .card{background:var(--card);border:1px solid #1f2a4a;border-radius:16px;padding:18px;box-shadow:0 8px 24px rgba(0,0,0,.25)}
+    h2{margin:0 0 .75rem;font-size:18px;color:var(--muted)}
+    button,select,input{padding:9px 11px;border-radius:10px;border:1px solid #2a3760;background:#0f1430;color:#e7ecff}
+    button{cursor:pointer;background:#2e49ff;border-color:#2e49ff;font-weight:600}
+    button.ghost{background:transparent;border-color:#2a3760}
+    .toolbar{display:flex;gap:10px;align-items:center;margin-bottom:10px;flex-wrap:wrap}
+    table{width:100%;border-collapse:separate;border-spacing:0 8px}
+    th,td{padding:10px;border-top:1px solid #22315d;border-bottom:1px solid #0c132e}
+    th{color:#cdd8ff;text-align:left;font-weight:600}
+    tr{background:#0f1430}
+    .status{padding:2px 8px;border-radius:999px;border:1px solid #2a3760;font-size:12px}
+    .pending{background:#2a2540;color:#ffde85}
+    .approved{background:#163a2e;color:#a7f5d2}
+    .rejected{background:#3a2026;color:#ffc0c9}
+    .summary{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+    .card.small{padding:14px}
+    .kpi{font-size:22px;font-weight:700}
+    .right{margin-left:auto}
+    .pill{display:inline-block;padding:4px 10px;border-radius:999px;background:#0f1430;border:1px solid #2a3760;color:#cdd8ff}
+    .empty{padding:18px;color:#9fb0ff;border:1px dashed #2a3760;border-radius:12px;background:#0f1430}
+    .badge{font-size:12px;margin-left:6px;color:#9fb0ff}
+    .actions{display:flex;gap:6px}
+    .success{color:#a7f5d2}
+    .error{color:#ffc0c9}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Satıcı Paneli</h1>
+
+    <div class="grid">
+      <div class="card">
+        <h2>Özet</h2>
+        <div class="summary">
+          <div class="card small"><div>Toplam</div><div id="kpiTotal" class="kpi">0</div></div>
+          <div class="card small"><div>Onaylanan</div><div id="kpiApproved" class="kpi">0</div></div>
+          <div class="card small"><div>Bekleyen</div><div id="kpiPending" class="kpi">0</div></div>
+        </div>
+        <p style="color:#9fb0ff;margin:.6rem 0 0">
+          <span class="pill" id="autoBadge">Oto-yenile: Açık</span>
+          <span class="badge">5 sn</span>
+        </p>
+      </div>
+
+      <div class="card">
+        <h2>Durum Güncelle</h2>
+        <div class="toolbar">
+          <input id="rid" placeholder="RET-0001 veya RET-1" />
+          <select id="status">
+            <option value="approved">approved</option>
+            <option value="rejected">rejected</option>
+            <option value="pending">pending</option>
+          </select>
+          <button id="update">Güncelle</button>
+          <span id="flash" class="success" style="display:none">Güncellendi.</span>
+        </div>
+        <p style="color:#9fb0ff;margin:0">İpucu: Aşağıdaki listeden satırdaki <b>Onayla/Reddet</b> butonlarını da kullanabilirsin.</p>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <h2>İade Talepleri</h2>
+      <div class="toolbar">
+        <button id="refresh">Listeyi Yenile</button>
+        <select id="filter">
+          <option value="all">Tümü</option>
+          <option value="pending">Sadece Pending</option>
+          <option value="approved">Sadece Approved</option>
+          <option value="rejected">Sadece Rejected</option>
+        </select>
+        <input id="search" placeholder="OrderID / ReturnID ara" />
+        <button id="export" class="ghost">CSV Dışa Aktar</button>
+        <button id="toggleAuto" class="ghost right">Oto-yenileyi Kapat</button>
+      </div>
+
+      <div style="overflow:auto">
+        <table id="tbl">
+          <thead>
+            <tr>
+              <th style="min-width:130px">ReturnID</th>
+              <th style="min-width:120px">OrderID</th>
+              <th>Neden</th>
+              <th style="min-width:110px">Durum</th>
+              <th style="min-width:160px">Oluşturma</th>
+              <th style="min-width:160px">Aksiyon</th>
+            </tr>
+          </thead>
+          <tbody id="tbody"></tbody>
+        </table>
+      </div>
+
+      <div id="empty" class="empty" style="display:none">Kayıt bulunamadı.</div>
+    </div>
+  </div>
+
+  <script>
+    const $ = (s)=>document.querySelector(s);
+
+    let all = [];
+    let autoRefresh = true;
+    let timer = null;
+
+    function sortByDateDesc(arr){
+      return [...arr].sort((a,b)=>{
+        const ta = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+        const tb = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+        return tb - ta; // en yeni üstte
+      });
+    }
+
+    function render(list){
+      const q = $("#search").value.trim().toLowerCase();
+      const f = $("#filter").value;
+
+      // filtre
+      let filtered = list;
+      if(f !== "all") filtered = filtered.filter(x => x.status === f);
+
+      // arama
+      filtered = filtered.filter(x =>
+        !q || (String(x.id).toLowerCase().includes(q) || String(x.orderId).toLowerCase().includes(q))
+      );
+
+      filtered = sortByDateDesc(filtered);
+
+      // tablo
+      const rows = filtered.map(x => `
+        <tr>
+          <td>${x.id} <button class="ghost" data-copy="${x.id}" title="Kopyala">Kopyala</button></td>
+          <td>${x.orderId}</td>
+          <td>${x.reason || "-"}</td>
+          <td><span class="status ${x.status}">${x.status}</span></td>
+          <td>${x.createdAt ? new Date(x.createdAt).toLocaleString() : "-"}</td>
+          <td class="actions">
+            <button data-approve="${x.id}">Onayla</button>
+            <button data-reject="${x.id}" class="ghost">Reddet</button>
+          </td>
+        </tr>
+      `).join("");
+
+      $("#tbody").innerHTML = rows;
+      $("#empty").style.display = filtered.length ? "none" : "block";
+
+      // KPI
+      $("#kpiTotal").textContent = list.length;
+      $("#kpiApproved").textContent = list.filter(r => r.status==="approved").length;
+      $("#kpiPending").textContent = list.filter(r => r.status==="pending").length;
+
+      // satır aksiyonları
+      $("#tbody").querySelectorAll("button[data-approve]").forEach(btn=>{
+        btn.onclick = ()=> updateStatus(btn.getAttribute("data-approve"), "approved");
+      });
+      $("#tbody").querySelectorAll("button[data-reject]").forEach(btn=>{
+        btn.onclick = ()=> updateStatus(btn.getAttribute("data-reject"), "rejected");
+      });
+      $("#tbody").querySelectorAll("button[data-copy]").forEach(btn=>{
+        btn.onclick = async ()=> {
+          await navigator.clipboard.writeText(btn.getAttribute("data-copy"));
+          btn.textContent = "Kopyalandı";
+          setTimeout(()=>btn.textContent="Kopyala",1000);
+        };
+      });
+    }
+
+    async function load(){
+      const res = await fetch("/api/returns");
+      all = await res.json();
+      render(all);
+    }
+
+    async function updateStatus(id, status){
+      const res = await fetch("/api/returns/" + id, {
+        method:"PUT",
+        headers:{ "Content-Type":"application/json" },
+        body: JSON.stringify({status})
+      });
+      if(res.ok){
+        $("#flash").style.display="inline";
+        setTimeout(()=>$("#flash").style.display="none", 1200);
+        load();
+      }else{
+        alert("Güncelleme hatası");
+      }
+    }
+
+    function toCSV(items){
+      if(!items.length) return "id,orderId,reason,status,createdAt\n";
+      const header = Object.keys(items[0]);
+      const rows = items.map(o => header.map(k => `"${(o[k]??"").toString().replace(/"/g,'""')}"`).join(","));
+      return header.join(",") + "\n" + rows.join("\n");
+    }
+
+    function download(name, content){
+      const blob = new Blob([content], {type:"text/csv;charset=utf-8;"});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = name; a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    // UI events
+    $("#refresh").onclick = load;
+    $("#search").oninput = ()=> render(all);
+    $("#filter").onchange = ()=> render(all);
+    $("#update").onclick = async ()=>{
+      const id = $("#rid").value.trim();
+      const status = $("#status").value;
+      if(!id){ alert("ReturnID girin"); return; }
+      updateStatus(id, status);
+    };
+    $("#export").onclick = ()=>{
+      // geçerli filtre/arama uygulanmış listeyi CSV'e dök
+      const q = $("#search").value.trim().toLowerCase();
+      const f = $("#filter").value;
+      let filtered = all;
+      if(f !== "all") filtered = filtered.filter(x => x.status === f);
+      filtered = filtered.filter(x => !q || (String(x.id).toLowerCase().includes(q) || String(x.orderId).toLowerCase().includes(q)));
+      filtered = sortByDateDesc(filtered);
+      download(`returns_${new Date().toISOString().slice(0,10)}.csv`, toCSV(filtered));
+    };
+    $("#toggleAuto").onclick = ()=>{
+      autoRefresh = !autoRefresh;
+      $("#toggleAuto").textContent = autoRefresh ? "Oto-yenileyi Kapat" : "Oto-yenilemeyi Aç";
+      $("#autoBadge").textContent = `Oto-yenile: ${autoRefresh ? "Açık" : "Kapalı"}`;
+      if(autoRefresh){
+        if(timer) clearInterval(timer);
+        timer = setInterval(load, 5000);
+      }else if(timer){
+        clearInterval(timer);
+      }
+    };
+
+    // init
+    load();
+    timer = setInterval(load, 5000);
+  </script>
+</body>
+</html>

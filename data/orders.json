@@ -1,0 +1,16 @@
+[
+  {
+    "id": "ORD-1001",
+    "customer": "Ali Yılmaz",
+    "product": "Siyah Tişört - L",
+    "price": 250,
+    "status": "delivered"
+  },
+  {
+    "id": "ORD-1002",
+    "customer": "Ayşe Demir",
+    "product": "Beyaz Sneaker - 42",
+    "price": 1200,
+    "status": "delivered"
+  }
+]
